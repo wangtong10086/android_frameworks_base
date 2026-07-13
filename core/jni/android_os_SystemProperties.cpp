@@ -34,6 +34,7 @@
 
 #if defined(__BIONIC__)
 # include <sys/system_properties.h>
+extern "C" int __system_property_set_app_compat(const char* name, const char* value);
 #endif
 
 namespace android {
@@ -117,6 +118,22 @@ jboolean SystemProperties_get_boolean(JNIEnv *env, jclass, jstring keyJ,
         parseResult = android::base::ParseBool(value);
     });
     return jbooleanFromParseBoolResult(parseResult, defJ);
+}
+
+void SystemProperties_set_app_compat(JNIEnv* env, jclass, jstring keyJ, jstring valueJ) {
+    ScopedUtfChars key(env, keyJ);
+    ScopedUtfChars value(env, valueJ);
+    if (!key.c_str() || !value.c_str()) return;
+#if defined(__BIONIC__)
+    int result = __system_property_set_app_compat(key.c_str(), value.c_str());
+    if (result != 0) {
+        jniThrowExceptionFmt(env, "java/lang/IllegalArgumentException",
+                "Rejected process-local property override %s: %d", key.c_str(), result);
+    }
+#else
+    jniThrowException(env, "java/lang/UnsupportedOperationException",
+            "Process-local properties require bionic");
+#endif
 }
 
 jlong SystemProperties_find(JNIEnv* env, jclass, jstring keyJ)
@@ -251,6 +268,8 @@ int register_android_os_SystemProperties(JNIEnv *env)
           (void*) SystemProperties_get_integral<jlong> },
         { "native_get_boolean", "(Ljava/lang/String;Z)Z",
           (void*) SystemProperties_get_boolean },
+        { "native_set_app_compat", "(Ljava/lang/String;Ljava/lang/String;)V",
+          (void*) SystemProperties_set_app_compat },
         { "native_find",
           "(Ljava/lang/String;)J",
           (void*) SystemProperties_find },

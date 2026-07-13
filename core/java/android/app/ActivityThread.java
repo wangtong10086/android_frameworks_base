@@ -8006,6 +8006,10 @@ public final class ActivityThread extends ClientTransactionHandler
 
         final IActivityManager mgr = ActivityManager.getService();
         final ContextImpl appContext = ContextImpl.createAppContext(this, data.info);
+        // Apply a package-and-signer scoped userspace compatibility identity before
+        // any application code is loaded. This intentionally does not alter global
+        // properties, Verified Boot, KeyMint or hardware attestation values.
+        PuddingAppCompatibility.apply(appContext, data.appInfo.packageName);
         mConfigurationController.updateLocaleListFromAppContext(appContext);
 
         // Initialize the default http proxy in this process.

@@ -35,6 +35,7 @@ import android.annotation.SuppressAutoDoc;
 import android.annotation.SystemApi;
 import android.annotation.SystemService;
 import android.app.PendingIntent;
+import android.app.PuddingPrivacyManager;
 import android.app.PropertyInvalidatedCache;
 import android.compat.Compatibility;
 import android.compat.annotation.ChangeId;
@@ -4489,6 +4490,9 @@ public class SubscriptionManager {
                 && source != PHONE_NUMBER_SOURCE_IMS) {
             throw new IllegalArgumentException("invalid source " + source);
         }
+        String replacement = PuddingPrivacyManager.getPhoneReplacement(
+                mContext, PuddingPrivacyManager.PHONE_NUMBER, subscriptionId);
+        if (replacement != null) return replacement;
         try {
             ISub iSub = TelephonyManager.getSubscriptionService();
             if (iSub != null) {
@@ -4544,6 +4548,9 @@ public class SubscriptionManager {
         if (subscriptionId == DEFAULT_SUBSCRIPTION_ID) {
             subscriptionId = getDefaultSubscriptionId();
         }
+        String replacement = PuddingPrivacyManager.getPhoneReplacement(
+                mContext, PuddingPrivacyManager.PHONE_NUMBER, subscriptionId);
+        if (replacement != null) return replacement;
         try {
             ISub iSub = TelephonyManager.getSubscriptionService();
             if (iSub != null) {
