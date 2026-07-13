@@ -30,6 +30,7 @@ import android.annotation.SystemApi;
 import android.annotation.TestApi;
 import android.annotation.UserIdInt;
 import android.app.ActivityManager;
+import android.app.PuddingPrivacyManager;
 import android.app.ActivityThread;
 import android.app.AppGlobals;
 import android.app.UriGrantsManager;
@@ -1203,10 +1204,15 @@ public abstract class ContentResolver implements ContentInterface {
             @Nullable String[] projection, @Nullable Bundle queryArgs,
             @Nullable CancellationSignal cancellationSignal) {
         Objects.requireNonNull(uri, "uri");
+        PuddingPrivacyManager.enforceContentQuery(mContext, uri);
+        Cursor privacyCursor = PuddingPrivacyManager.createEmptyContentQueryIfNeeded(
+                mContext, uri, projection);
+        if (privacyCursor != null) return privacyCursor;
 
         try {
             if (mWrapped != null) {
-                return mWrapped.query(uri, projection, queryArgs, cancellationSignal);
+                return PuddingPrivacyManager.filterContentQuery(mContext, uri,
+                        mWrapped.query(uri, projection, queryArgs, cancellationSignal));
             }
         } catch (RemoteException e) {
             return null;
@@ -1257,7 +1263,7 @@ public abstract class ContentResolver implements ContentInterface {
             final CursorWrapperInner wrapper = new CursorWrapperInner(qCursor, provider);
             stableProvider = null;
             qCursor = null;
-            return wrapper;
+            return PuddingPrivacyManager.filterContentQuery(mContext, uri, wrapper);
         } catch (RemoteException e) {
             // Arbitrary and not worth documenting, as Activity
             // Manager will kill this process shortly anyway.

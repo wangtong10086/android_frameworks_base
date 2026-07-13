@@ -36,7 +36,9 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.Map;
 
 /**
  * Gives access to the system properties store.  The system properties
@@ -75,6 +77,25 @@ public class SystemProperties {
     @GuardedBy("sRoReads")
     private static final HashMap<String, MutableInt> sRoReads =
             TRACK_KEY_ACCESS ? new HashMap<>() : null;
+
+    // Installed only after PuddingAppCompatibility validates the current package signer.
+    // This map is process-local and never changes the global property area or attestation data.
+    private static volatile Map<String, String> sPuddingAppCompatibility =
+            Collections.emptyMap();
+
+    /** @hide */
+    public static void setPuddingAppCompatibility(@NonNull Map<String, String> overrides) {
+        for (Map.Entry<String, String> override : overrides.entrySet()) {
+            native_set_app_compat(override.getKey(), override.getValue());
+        }
+        sPuddingAppCompatibility =
+                Collections.unmodifiableMap(new HashMap<>(overrides));
+    }
+
+    @Nullable
+    private static String getPuddingAppCompatibility(String key) {
+        return sPuddingAppCompatibility.get(key);
+    }
 
     private static void onKeyAccess(String key) {
         if (!TRACK_KEY_ACCESS) return;
@@ -118,6 +139,8 @@ public class SystemProperties {
     @UnsupportedAppUsage(maxTargetSdk = Build.VERSION_CODES.P)
     private static native boolean native_get_boolean(String key, boolean def);
 
+    private static native void native_set_app_compat(String key, String value);
+
     @FastNative
     private static native long native_find(String name);
     @FastNative
@@ -148,6 +171,8 @@ public class SystemProperties {
     @SystemApi
     public static String get(@NonNull String key) {
         if (TRACK_KEY_ACCESS) onKeyAccess(key);
+        String override = getPuddingAppCompatibility(key);
+        if (override != null) return override;
         return native_get(key);
     }
 
@@ -164,6 +189,8 @@ public class SystemProperties {
     @SystemApi
     public static String get(@NonNull String key, @Nullable String def) {
         if (TRACK_KEY_ACCESS) onKeyAccess(key);
+        String override = getPuddingAppCompatibility(key);
+        if (override != null) return override;
         return native_get(key, def);
     }
 
@@ -179,6 +206,14 @@ public class SystemProperties {
     @SystemApi
     public static int getInt(@NonNull String key, int def) {
         if (TRACK_KEY_ACCESS) onKeyAccess(key);
+        String override = getPuddingAppCompatibility(key);
+        if (override != null) {
+            try {
+                return Integer.parseInt(override);
+            } catch (NumberFormatException ignored) {
+                return def;
+            }
+        }
         return native_get_int(key, def);
     }
 
@@ -194,6 +229,14 @@ public class SystemProperties {
     @SystemApi
     public static long getLong(@NonNull String key, long def) {
         if (TRACK_KEY_ACCESS) onKeyAccess(key);
+        String override = getPuddingAppCompatibility(key);
+        if (override != null) {
+            try {
+                return Long.parseLong(override);
+            } catch (NumberFormatException ignored) {
+                return def;
+            }
+        }
         return native_get_long(key, def);
     }
 
@@ -214,6 +257,25 @@ public class SystemProperties {
     @SystemApi
     public static boolean getBoolean(@NonNull String key, boolean def) {
         if (TRACK_KEY_ACCESS) onKeyAccess(key);
+        String override = getPuddingAppCompatibility(key);
+        if (override != null) {
+            switch (override) {
+                case "n":
+                case "no":
+                case "0":
+                case "false":
+                case "off":
+                    return false;
+                case "y":
+                case "yes":
+                case "1":
+                case "true":
+                case "on":
+                    return true;
+                default:
+                    return def;
+            }
+        }
         return native_get_boolean(key, def);
     }
 
@@ -346,6 +408,8 @@ public class SystemProperties {
      * @hide
      */
     @Nullable public static Handle find(@NonNull String name) {
+        String override = getPuddingAppCompatibility(name);
+        if (override != null) return new Handle(override);
         long nativeHandle = native_find(name);
         if (nativeHandle == 0) {
             return null;
@@ -361,11 +425,13 @@ public class SystemProperties {
     public static final class Handle {
 
         private final long mNativeHandle;
+        @Nullable private final String mPuddingOverride;
 
         /**
          * @return Value of the property
          */
         @NonNull public String get() {
+            if (mPuddingOverride != null) return mPuddingOverride;
             return native_get(mNativeHandle);
         }
         /**
@@ -373,6 +439,13 @@ public class SystemProperties {
          * @return value or {@code def} on parse error
          */
         public int getInt(int def) {
+            if (mPuddingOverride != null) {
+                try {
+                    return Integer.parseInt(mPuddingOverride);
+                } catch (NumberFormatException ignored) {
+                    return def;
+                }
+            }
             return native_get_int(mNativeHandle, def);
         }
         /**
@@ -380,6 +453,13 @@ public class SystemProperties {
          * @return value or {@code def} on parse error
          */
         public long getLong(long def) {
+            if (mPuddingOverride != null) {
+                try {
+                    return Long.parseLong(mPuddingOverride);
+                } catch (NumberFormatException ignored) {
+                    return def;
+                }
+            }
             return native_get_long(mNativeHandle, def);
         }
         /**
@@ -387,11 +467,35 @@ public class SystemProperties {
          * @return value or {@code def} on parse error
          */
         public boolean getBoolean(boolean def) {
+            if (mPuddingOverride != null) {
+                switch (mPuddingOverride) {
+                    case "n":
+                    case "no":
+                    case "0":
+                    case "false":
+                    case "off":
+                        return false;
+                    case "y":
+                    case "yes":
+                    case "1":
+                    case "true":
+                    case "on":
+                        return true;
+                    default:
+                        return def;
+                }
+            }
             return native_get_boolean(mNativeHandle, def);
         }
 
         private Handle(long nativeHandle) {
             mNativeHandle = nativeHandle;
+            mPuddingOverride = null;
+        }
+
+        private Handle(String puddingOverride) {
+            mNativeHandle = 0;
+            mPuddingOverride = puddingOverride;
         }
     }
 }

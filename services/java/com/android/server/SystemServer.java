@@ -244,6 +244,7 @@ import com.android.server.power.hint.HintManagerService;
 import com.android.server.power.thermal.ThermalManagerService;
 import com.android.server.powerstats.PowerStatsService;
 import com.android.server.print.PrintManagerService;
+import com.android.server.pudding.PuddingPrivacyService;
 import com.android.server.profcollect.ProfcollectForwardingService;
 import com.android.server.recoverysystem.RecoverySystemService;
 import com.android.server.resources.ResourcesManagerService;
@@ -1652,6 +1653,12 @@ public final class SystemServer implements Dumpable {
             // Now that SettingsProvider is ready, reactivate SQLiteCompatibilityWalFlags
             SQLiteCompatibilityWalFlags.reset();
             t.traceEnd();
+
+            if (SystemProperties.getBoolean("ro.pudding.privacy.enabled", false)) {
+                t.traceBegin("StartPuddingPrivacyService");
+                mSystemServiceManager.startService(PuddingPrivacyService.class);
+                t.traceEnd();
+            }
 
             // Records errors and logs, for example wtf()
             // Currently this service indirectly depends on SettingsProvider so do this after

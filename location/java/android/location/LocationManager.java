@@ -41,6 +41,7 @@ import android.annotation.SystemService;
 import android.annotation.TestApi;
 import android.app.AppOpsManager;
 import android.app.PendingIntent;
+import android.app.PuddingPrivacyManager;
 import android.app.PropertyInvalidatedCache;
 import android.compat.Compatibility;
 import android.compat.annotation.ChangeId;
@@ -918,9 +919,20 @@ public class LocationManager {
         Preconditions.checkArgument(lastLocationRequest != null,
                 "invalid null last location request");
 
+        int privacyMode = PuddingPrivacyManager.getMode(
+                mContext, PuddingPrivacyManager.GROUP_LOCATION);
+        if (privacyMode == PuddingPrivacyManager.MODE_DENY) {
+            throw new SecurityException("Location denied by pudding privacy policy");
+        }
+        if (privacyMode == PuddingPrivacyManager.MODE_EMPTY) return null;
+        if (privacyMode == PuddingPrivacyManager.MODE_FIXED) {
+            return PuddingPrivacyManager.transformLocation(mContext, null);
+        }
+
         try {
-            return mService.getLastLocation(provider, lastLocationRequest,
-                    mContext.getPackageName(), mContext.getAttributionTag());
+            return PuddingPrivacyManager.transformLocation(mContext,
+                    mService.getLastLocation(provider, lastLocationRequest,
+                            mContext.getPackageName(), mContext.getAttributionTag()));
         } catch (RemoteException e) {
             throw e.rethrowFromSystemServer();
         }
@@ -1034,8 +1046,23 @@ public class LocationManager {
             cancellationSignal.throwIfCanceled();
         }
 
-        GetCurrentLocationTransport transport = new GetCurrentLocationTransport(executor, consumer,
-                cancellationSignal);
+        int privacyMode = PuddingPrivacyManager.getMode(
+                mContext, PuddingPrivacyManager.GROUP_LOCATION);
+        if (privacyMode == PuddingPrivacyManager.MODE_DENY) {
+            throw new SecurityException("Location denied by pudding privacy policy");
+        }
+        if (privacyMode == PuddingPrivacyManager.MODE_EMPTY) {
+            executor.execute(() -> consumer.accept(null));
+            return;
+        }
+        if (privacyMode == PuddingPrivacyManager.MODE_FIXED) {
+            Location fixed = PuddingPrivacyManager.transformLocation(mContext, null);
+            executor.execute(() -> consumer.accept(fixed));
+            return;
+        }
+
+        GetCurrentLocationTransport transport = new GetCurrentLocationTransport(
+                mContext, executor, consumer, cancellationSignal);
 
         ICancellationSignal cancelRemote;
         try {
@@ -1583,13 +1610,25 @@ public class LocationManager {
         Preconditions.checkArgument(provider != null, "invalid null provider");
         Preconditions.checkArgument(locationRequest != null, "invalid null location request");
 
+        int privacyMode = PuddingPrivacyManager.getMode(
+                mContext, PuddingPrivacyManager.GROUP_LOCATION);
+        if (privacyMode == PuddingPrivacyManager.MODE_DENY) {
+            throw new SecurityException("Location denied by pudding privacy policy");
+        }
+        if (privacyMode == PuddingPrivacyManager.MODE_EMPTY) return;
+        if (privacyMode == PuddingPrivacyManager.MODE_FIXED) {
+            Location fixed = PuddingPrivacyManager.transformLocation(mContext, null);
+            if (fixed != null) executor.execute(() -> listener.onLocationChanged(fixed));
+            return;
+        }
+
         try {
             synchronized (sLocationListeners) {
                 WeakReference<LocationListenerTransport> reference = sLocationListeners.get(
                         listener);
                 LocationListenerTransport transport = reference != null ? reference.get() : null;
                 if (transport == null) {
-                    transport = new LocationListenerTransport(listener, executor);
+                    transport = new LocationListenerTransport(mContext, listener, executor);
                 } else {
                     Preconditions.checkState(transport.isRegistered());
                     transport.setExecutor(executor);
@@ -1632,6 +1671,7 @@ public class LocationManager {
         Preconditions.checkArgument(provider != null, "invalid null provider");
         Preconditions.checkArgument(locationRequest != null, "invalid null location request");
         Preconditions.checkArgument(pendingIntent != null, "invalid null pending intent");
+        PuddingPrivacyManager.enforcePendingIntentLocationPolicy(mContext);
 
         if (Compatibility.isChangeEnabled(BLOCK_UNTARGETED_PENDING_INTENTS)) {
             Preconditions.checkArgument(pendingIntent.isTargetedToPackage(),
@@ -3236,11 +3276,13 @@ public class LocationManager {
     private static class GetCurrentLocationTransport extends ILocationCallback.Stub implements
             ListenerExecutor, CancellationSignal.OnCancelListener {
 
+        private final Context mContext;
         private final Executor mExecutor;
         volatile @Nullable Consumer<Location> mConsumer;
 
-        GetCurrentLocationTransport(Executor executor, Consumer<Location> consumer,
+        GetCurrentLocationTransport(Context context, Executor executor, Consumer<Location> consumer,
                 @Nullable CancellationSignal cancellationSignal) {
+            mContext = context;
             Preconditions.checkArgument(executor != null, "illegal null executor");
             Preconditions.checkArgument(consumer != null, "illegal null consumer");
             mExecutor = executor;
@@ -3261,7 +3303,7 @@ public class LocationManager {
             executeSafely(mExecutor, () -> mConsumer, new ListenerOperation<Consumer<Location>>() {
                 @Override
                 public void operate(Consumer<Location> consumer) {
-                    consumer.accept(location);
+                    consumer.accept(PuddingPrivacyManager.transformLocation(mContext, location));
                 }
 
                 @Override
@@ -3275,10 +3317,12 @@ public class LocationManager {
     private static class LocationListenerTransport extends ILocationListener.Stub implements
             ListenerExecutor {
 
+        private final Context mContext;
         private Executor mExecutor;
         private volatile @Nullable LocationListener mListener;
 
-        LocationListenerTransport(LocationListener listener, Executor executor) {
+        LocationListenerTransport(Context context, LocationListener listener, Executor executor) {
+            mContext = context;
             Preconditions.checkArgument(listener != null, "invalid null listener");
             mListener = listener;
             setExecutor(executor);
@@ -3303,7 +3347,8 @@ public class LocationManager {
             executeSafely(mExecutor, () -> mListener, new ListenerOperation<LocationListener>() {
                 @Override
                 public void operate(LocationListener listener) {
-                    listener.onLocationChanged(locations);
+                    listener.onLocationChanged(
+                            PuddingPrivacyManager.transformLocations(mContext, locations));
                 }
 
                 @Override
